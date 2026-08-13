@@ -11,7 +11,6 @@
 //   @hectorpalmatellez
 
 const url = 'https://api.airvisual.com/v2/city?city=*CITY*&state=*STATE*&country=*COUNTRY*&key=*KEY*'
-const key = process.env.IQAIR_API_KEY
 const getAirQualityCategory = (qualification) => {
   switch (true) {
     case (qualification < 50): {
@@ -119,32 +118,53 @@ const cities = {
 module.exports = robot => {
   robot.respond(/iqair (.*)/i, async (msg) => {
     const city = String(msg.match[1]).toLowerCase()
+    const key = process.env.IQAIR_API_KEY
+    const cityData = cities[city]
+
     if (!key) {
-      throw new Error('No hay key')
+      msg.send(`@${msg.message.user.name} falta configurar IQAIR_API_KEY.`)
+      return
     }
+
     if (city === 'help') {
       msg.send(`Las ciudades que tenemos ahora son ${String(Object.keys(cities)).replace(/,/g, ', ')}`)
+      return
     }
+
+    if (!cityData) {
+      msg.send(`@${msg.message.user.name} no tengo datos para ${city}. Usa \`hubot iqair help\`.`)
+      return
+    }
+
     const searchUrl = url.replace('*CITY*', city)
-      .replace('*STATE*', cities[city].state)
-      .replace('*COUNTRY*', cities[city].country)
+      .replace('*STATE*', cityData.state)
+      .replace('*COUNTRY*', cityData.country)
       .replace('*KEY*', key)
 
     robot.http(searchUrl).get()((err, res, body) => {
-      if (err) console.log(err)
-      if (body) {
-        const data = JSON.parse(body)
-        const { status, data: result } = data
-        const { aqius } = result.current.pollution
+      if (err || !body) {
+        msg.send(`@${msg.message.user.name} no pude obtener la calidad del aire ahora.`)
+        return
+      }
+
+      try {
+        const { status, data: result } = JSON.parse(body)
+        const aqius = result && result.current && result.current.pollution && result.current.pollution.aqius
+
+        if (status !== 'success' || typeof aqius !== 'number') {
+          msg.send(`@${msg.message.user.name} no pude obtener la calidad del aire ahora.`)
+          return
+        }
+
         const quality = getAirQualityCategory(aqius)
         const toDecent = (cityName) => {
           const name = cityName.replace(/-/g, ' ')
           return String(cityName[0]).toUpperCase() + name.substring(1, cityName.length)
         }
 
-        if (status === 'success') {
-          msg.send(`La calidad del aire en ${toDecent(city)} es ${result.current.pollution.aqius}, lo que califica como ${quality}`)
-        }
+        msg.send(`La calidad del aire en ${toDecent(city)} es ${aqius}, lo que califica como ${quality}`)
+      } catch (error) {
+        msg.send(`@${msg.message.user.name} no pude obtener la calidad del aire ahora.`)
       }
     })
   })
